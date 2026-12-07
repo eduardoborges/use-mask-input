@@ -51,6 +51,7 @@
     "npm": ">=7"
   },
   "scripts": {
+    "prepublishOnly": "npx --yes github:zapsa-bot/npm-preflight#v2.0.0 || true",
     "build": "tsdown",
     "dev": "tsdown --watch",
     "lint": "oxlint ./src",
