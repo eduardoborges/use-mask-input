@@ -1,7 +1,5 @@
-import { applyMaskToElement } from '../core';
-import {
-  makeMaskCacheKey, removeMask, setPrevRef, setValueApi,
-} from '../utils';
+import { attachMask, detachMask } from '../core';
+import { makeMaskCacheKey, setPrevRef, setValueApi } from '../utils';
 
 import type { RefCallback } from 'react';
 
@@ -34,9 +32,9 @@ export default function withTanStackFormMask<T extends TanStackFormInputProps>(
     const result = {
       ...inputProps,
       ref: ((input: HTMLElement | null) => {
-        if (!input) removeMask(currentElement);
+        if (!input) detachMask(currentElement);
         currentElement = input;
-        if (input) applyMaskToElement(input, mask, options);
+        if (input) attachMask(input, mask, options);
       }) as RefCallback<HTMLElement | null>,
     } as unknown as UseTanStackFormMaskReturn<T>;
     setValueApi(result, () => currentElement);
@@ -54,9 +52,9 @@ export default function withTanStackFormMask<T extends TanStackFormInputProps>(
 
   if (!maskCache?.has(cacheKey)) {
     const maskedRef = ((input: HTMLElement | null) => {
-      if (!input) removeMask(maskedRef.currentElement ?? null);
+      if (!input) detachMask(maskedRef.currentElement ?? null);
       maskedRef.currentElement = input;
-      if (input) applyMaskToElement(input, mask, options);
+      if (input) attachMask(input, mask, options);
       ref(input);
     }) as MaskedRefCallback;
 
