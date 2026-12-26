@@ -197,6 +197,10 @@ describe('withTanStackFormMask', () => {
     });
   });
 
+  it.each([['with a ref', vi.fn()], ['without a ref', undefined]])('unmaskedValue() is empty before the input attaches, %s', (_, ref) => {
+    expect(withTanStackFormMask({ ref }, 'cpf').unmaskedValue()).toBe('');
+  });
+
   describe('re-attaching with the new ref of a re-render', () => {
     function setup() {
       const maskFn = vi.fn((element: any) => {
@@ -275,6 +279,22 @@ describe('withTanStackFormMask', () => {
       input.value = 'new';
       render()(input);
       expect(intercepted).toEqual(['new']);
+    });
+
+    it('gives the submit-time onChange an event that handlers can use as usual', () => {
+      const { input } = setup();
+      const form = document.createElement('form');
+      form.appendChild(input);
+      const seen: string[] = [];
+      const onChange: TanStackFormInputProps['onChange'] = (event) => {
+        event.preventDefault();
+        event.persist();
+        seen.push(event.target.value);
+      };
+      withTanStackFormMask({ onChange }, '9', { removeMaskOnSubmit: true }).ref(input);
+      form.dispatchEvent(new Event('submit'));
+
+      expect(seen).toEqual(['1']);
     });
 
     it('uses the latest onChange when a stable ref outlives the render', () => {
