@@ -260,18 +260,25 @@ export function claimMask(element: HTMLElement, mask: Mask, options?: Options): 
   if (isEcho) target.value = detached.display;
   if (detached.accessor) Object.defineProperty(target, 'value', detached.accessor);
 
+  const instance = detached.instance as {
+    opts?: Options;
+    undoValue?: string;
+    _valueGet?: (overruleRTL: boolean) => string;
+  };
   if (isEcho) {
     const { activeElement } = target.getRootNode() as Document | ShadowRoot;
     if (target === activeElement) target.setSelectionRange(...detached.selection);
-    return true;
+  } else {
+    // A native form reset, which RHF's `reset()` does, changes what the input shows
+    // behind Inputmask's back, and the mask catches up only a timeout later.
+    // (With `autoUnmask`, also an alias default, value and display differ anyway.)
+    const wasBypassed = !instance.opts?.autoUnmask && !detached.display.includes(detached.value);
+    if (current !== detached.display || wasBypassed) target.value = current;
   }
 
-  // A native form reset, which RHF's `reset()` does, changes what the input shows
-  // behind Inputmask's back, and the mask catches up only a timeout later.
-  // (With `autoUnmask`, also an alias default, value and display differ anyway.)
-  const { autoUnmask } = (detached.instance as { opts?: Options }).opts ?? {};
-  const wasBypassed = !autoUnmask && !detached.display.includes(detached.value);
-  if (current !== detached.display || wasBypassed) target.value = current;
+  // On blur Inputmask fires `change` if the value is not this one. The form has
+  // already seen the current value, so it must hear about `clearIncomplete`.
+  instance.undoValue = instance._valueGet?.(true);
   return true;
 }
 
@@ -289,6 +296,15 @@ export function previewMaskedValue(element: HTMLInputElement, mask: Mask, option
   return value;
 }
 
+interface SubmitSync {
+  form: HTMLFormElement;
+  instance: unknown;
+  notify?: (input: HTMLInputElement) => void;
+  remove: () => void;
+}
+
+const submitSyncs = new WeakMap<HTMLElement, SubmitSync>();
+
 /**
  * Hands the raw value to the form on submit, for `removeMaskOnSubmit`. Inputmask
  * unmasks the element during the submit event, but form libraries submit their
@@ -304,7 +320,35 @@ export function syncUnmaskedOnSubmit(
 
   const input = resolveMaskTarget(element) as HTMLInputElement;
   const { form } = input;
-  const listener = () => notify(input);
-  form?.addEventListener('submit', listener);
-  return () => form?.removeEventListener('submit', listener);
+  if (!form) return undefined;
+
+  // One field's sync can re-render the others in the middle of the submit event,
+  // and a listener added back during an event does not run for it. So a listener
+  // stays through re-renders. A new mask needs a new one: it must run after the
+  // mask's own submit listener.
+  const instance = getInstance(input);
+  let sync = submitSyncs.get(input);
+  if (!sync || sync.form !== form || sync.instance !== instance) {
+    sync?.remove();
+    const listener = () => submitSyncs.get(input)?.notify?.(input);
+    const added: SubmitSync = {
+      form,
+      instance,
+      remove: () => {
+        form.removeEventListener('submit', listener);
+        if (submitSyncs.get(input) === added) submitSyncs.delete(input);
+      },
+    };
+    form.addEventListener('submit', listener);
+    submitSyncs.set(input, added);
+    sync = added;
+  }
+
+  const active = sync;
+  active.notify = notify;
+  return () => {
+    if (active.notify !== notify) return;
+    active.notify = undefined;
+    queueMicrotask(() => { if (!active.notify) active.remove(); });
+  };
 }

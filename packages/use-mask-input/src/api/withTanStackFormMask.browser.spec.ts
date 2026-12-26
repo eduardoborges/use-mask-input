@@ -164,6 +164,37 @@ describe('withTanStackFormMask with autoUnmask and a controlled value', () => {
 });
 
 describe('withTanStackFormMask with a real TanStack form', () => {
+  it('clears an incomplete value from the form on blur with clearIncomplete', async () => {
+    let state: unknown;
+    function RealForm() {
+      const form = useForm({ defaultValues: { a: '' } });
+      return createElement(form.Field, { name: 'a' } as never, ((field: AnyFieldApi) => {
+        state = field.state.value;
+        return createElement('input', withTanStackFormMask({
+          name: field.name,
+          value: field.state.value,
+          onBlur: field.handleBlur,
+          onChange: (event) => field.handleChange(event.target.value),
+        }, '99/99/9999', { clearIncomplete: true }) as InputHTMLAttributes<HTMLInputElement>);
+      }) as never);
+    }
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    flushSync(() => root.render(createElement(RealForm)));
+    active = { root, host };
+
+    const input = host.querySelector('input') as HTMLInputElement;
+    await userEvent.click(input);
+    await nextFrame();
+    await userEvent.keyboard('2');
+    input.blur();
+    await nextFrame();
+
+    expect(input.value).toBe('');
+    expect(state).toBe('');
+  });
+
   it('submits the raw value with removeMaskOnSubmit', async () => {
     let submitted: unknown;
     function RealForm() {

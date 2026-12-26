@@ -176,6 +176,48 @@ describe('withHookFormMask staying in sync with the form', () => {
     expect(form.getValues('a')).toBe('1234,56');
   });
 
+  it('submits every field raw with removeMaskOnSubmit in a watched form', async () => {
+    let result: unknown;
+    const options = { removeMaskOnSubmit: true };
+    function Watched() {
+      const { register, handleSubmit, watch } = useForm();
+      watch();
+      return createElement(
+        'form',
+        { onSubmit: handleSubmit((data) => { result = data; }) },
+        createElement('input', withHookFormMask(register('a'), '(99) 99999-9999', options)),
+        createElement('input', withHookFormMask(register('b'), '999.999.999-99', options)),
+        createElement('button', null, 'go'),
+      );
+    }
+    const first = mountElement(createElement(Watched));
+    const second = first.nextElementSibling as HTMLInputElement;
+    await focus(first);
+    await userEvent.keyboard('11987654321');
+    await focus(second);
+    await userEvent.keyboard('12345678901');
+    await userEvent.click(second.nextElementSibling as HTMLElement);
+    await nextFrame();
+
+    expect(result).toEqual({ a: '11987654321', b: '12345678901' });
+  });
+
+  it('clears an incomplete value from a watched form on blur', async () => {
+    function Watched() {
+      form = useForm({ defaultValues: { a: '' } });
+      form.watch();
+      return createElement('input', withHookFormMask(form.register('a'), '99/99/9999', { clearIncomplete: true }));
+    }
+    const input = mountElement(createElement(Watched));
+    await focus(input);
+    await userEvent.keyboard('2');
+    input.blur();
+    await nextFrame();
+
+    expect(input.value).toBe('');
+    expect(form.getValues('a')).toBe('');
+  });
+
   it('applies a mask that changes between renders', async () => {
     const input = mount({ mask: '999-999' });
     await focus(input);

@@ -203,7 +203,7 @@ function MyForm() {
 
 ## Higher-Order Functions
 
-`withMask`, `withHookFormMask` and `withTanStackFormMask` are **not** hooks. They are plain functions that create new ref callbacks on every call. Because React treats a new ref callback as a different ref, calling these directly inside a component body detaches and re-attaches the ref on every render. They skip re-applying a mask that has not changed.
+`withMask`, `withHookFormMask` and `withTanStackFormMask` are **not** hooks. They are plain functions that create a new ref callback on every call (the form helpers reuse it only while the ref they receive stays the same, which react-hook-form's does not). Because React treats a new ref callback as a different ref, calling these directly inside a component body detaches and re-attaches the ref on every render. They skip re-applying a mask that has not changed.
 
 :::warning Wrap the component with `React.memo`
 Since these functions are not hooks, they don't have internal memoization via React's lifecycle. You **must** wrap the component that uses them with `React.memo` to ensure the ref callback identity stays stable across parent re-renders.
