@@ -1,6 +1,7 @@
 import { useLayoutEffect, useMemo, useRef } from 'react';
 
 import { applyMaskToElement } from '../core';
+import { needsRebuild, syncUnmaskedOnSubmit, withLiveCallbacks } from '../core/maskEngine';
 import {
   flow, makeMaskCacheKey, removeMask, setPrevRef, setValueApi,
 } from '../utils';
@@ -10,6 +11,7 @@ import type {
   FieldValues, Path,
   RegisterOptions,
   UseFormRegister,
+  UseFormRegisterReturn,
 } from 'react-hook-form';
 
 import type { Mask, Options, UseHookFormMaskReturn } from '../types';
@@ -19,6 +21,27 @@ interface CacheEntry {
   element: HTMLElement | null;
   latestRHFRef?: RefCallback<HTMLElement | null>;
   syncedRHFRef?: RefCallback<HTMLElement | null>;
+  mask: Mask;
+  latestOptions?: Options;
+  appliedOptions?: Options;
+  onChange: UseFormRegisterReturn['onChange'];
+  stopSubmitSync?: () => void;
+}
+
+/** Masks the element with the options of the last render. */
+function maskEntry(entry: CacheEntry, element: HTMLElement): void {
+  const current = entry;
+  current.appliedOptions = current.latestOptions;
+  applyMaskToElement(
+    element,
+    current.mask,
+    withLiveCallbacks(current.appliedOptions, () => current.latestOptions),
+  );
+
+  current.stopSubmitSync?.();
+  current.stopSubmitSync = syncUnmaskedOnSubmit(element, current.appliedOptions, (target) => {
+    current.onChange({ target, type: 'change' });
+  });
 }
 
 /**
@@ -47,6 +70,11 @@ export default function useHookFormMask<
         currentEntry.latestRHFRef(currentEntry.element);
         currentEntry.syncedRHFRef = currentEntry.latestRHFRef;
       }
+
+      // The ref masked the element with the options of an earlier render.
+      if (needsRebuild(currentEntry.appliedOptions, currentEntry.latestOptions)) {
+        maskEntry(currentEntry, currentEntry.element);
+      }
     });
   });
 
@@ -70,13 +98,19 @@ export default function useHookFormMask<
           element: null,
           latestRHFRef: ref,
           syncedRHFRef: undefined,
+          mask,
+          latestOptions: options as Options,
+          onChange: registerReturn.onChange,
           stableRef: null as unknown as RefCallback<HTMLElement | null>,
         };
 
         const applyMaskToRef = (_ref: HTMLElement | null) => {
-          if (!_ref) removeMask(nextEntry.element);
+          if (!_ref) {
+            nextEntry.stopSubmitSync?.();
+            removeMask(nextEntry.element);
+          }
           nextEntry.element = _ref;
-          if (_ref) applyMaskToElement(_ref, mask, options as Options);
+          if (_ref) maskEntry(nextEntry, _ref);
           return _ref;
         };
 
@@ -105,6 +139,8 @@ export default function useHookFormMask<
         entryCacheRef.current.set(cacheKey, nextEntry);
       } else {
         entry.latestRHFRef = ref;
+        entry.latestOptions = options as Options;
+        entry.onChange = registerReturn.onChange;
       }
 
       const result = {

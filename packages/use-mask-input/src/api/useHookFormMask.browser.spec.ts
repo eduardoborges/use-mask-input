@@ -1,6 +1,6 @@
 /* eslint-disable import-x/no-extraneous-dependencies */
 import { userEvent } from 'vitest/browser';
-import { createElement, useEffect } from 'react';
+import { createElement, useEffect, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { useForm } from 'react-hook-form';
@@ -179,5 +179,88 @@ describe('react-hook-form autoUnmask round trip', () => {
 
     expect(displayed(input)).toBe('123.456.789-01');
     expect(form.getValues('cpf')).toBe(CPF);
+  });
+});
+
+describe('useHookFormMask with options that change after mount', () => {
+  let form: UseFormReturn<Values>;
+  let setStep: (step: number) => void;
+
+  function mountStepped(optionsAt: (step: number) => Record<string, unknown>, mask = '99/99/9999') {
+    function Stepped() {
+      const [step, set] = useState(0);
+      setStep = (next) => flushSync(() => set(next));
+      form = useForm<Values>({ defaultValues: { cpf: '' } });
+      form.watch();
+      return createElement('input', useHookFormMask(form.register)('cpf', mask, optionsAt(step)));
+    }
+    return mount(createElement(Stepped));
+  }
+
+  it('applies the new options', async () => {
+    const input = mountStepped((step) => ({ placeholder: step ? '#' : '_' }));
+    await focus(input);
+    await userEvent.keyboard('12');
+    setStep(1);
+    expect(input.value).toBe('12/##/####');
+
+    await userEvent.keyboard('3');
+    expect(input.value).toBe('12/3#/####');
+    expect(form.getValues('cpf')).toBe('12/3#/####');
+  });
+
+  it('calls the latest callback without rebuilding the mask', async () => {
+    const calls: number[] = [];
+    const input = mountStepped((step) => ({ oncomplete: () => { calls.push(step); } }), '99-99');
+    const { inputmask } = input;
+    await focus(input);
+    await userEvent.keyboard('12');
+    setStep(1);
+    await userEvent.keyboard('34');
+    await nextFrame();
+
+    expect(input.value).toBe('12-34');
+    expect(input.inputmask).toBe(inputmask);
+    // Inputmask may report a fast entry more than once, but never to the old callback.
+    expect(new Set(calls)).toEqual(new Set([1]));
+  });
+
+  it('keeps typing order with inline register options in a watched form', async () => {
+    const input = mountStepped(() => ({
+      required: { value: true, message: 'x' }, validate: () => true, definitions: { x: { validator: '[0-9]' } },
+    }), 'decimal');
+    await focus(input);
+    await userEvent.keyboard('12.34');
+
+    expect(input.value).toBe('12.34');
+    expect(form.getValues('cpf')).toBe('12.34');
+  });
+
+  it('submits the raw value with removeMaskOnSubmit, also when it is turned on later', async () => {
+    const submits: string[] = [];
+    let turnOn: () => void = () => {};
+    function Submit() {
+      const [on, set] = useState(false);
+      turnOn = () => flushSync(() => set(true));
+      const { register, handleSubmit } = useForm<Values>();
+      return createElement(
+        'form',
+        { onSubmit: handleSubmit((data) => { submits.push(data.cpf); }) },
+        createElement('input', useHookFormMask(register)('cpf', 'cpf', { removeMaskOnSubmit: on })),
+        createElement('button', null, 'go'),
+      );
+    }
+    const input = mount(createElement(Submit));
+    const button = input.nextElementSibling as HTMLElement;
+    await focus(input);
+    await userEvent.keyboard(CPF);
+    await userEvent.click(button);
+    await nextFrame();
+    turnOn();
+    await userEvent.click(button);
+    await nextFrame();
+
+    expect(submits).toEqual(['123.456.789-01', CPF]);
+    expect(input.value).toBe('123.456.789-01');
   });
 });

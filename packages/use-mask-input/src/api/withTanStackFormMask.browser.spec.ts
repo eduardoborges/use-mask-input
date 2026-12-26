@@ -163,6 +163,35 @@ describe('withTanStackFormMask with autoUnmask and a controlled value', () => {
   });
 });
 
+describe('withTanStackFormMask with a mask that starts with fixed text', () => {
+  it('empties the form when the value is erased and the field left', async () => {
+    let state = '';
+    function Controlled() {
+      const [value, setValue] = useState('');
+      state = value;
+      return createElement('input', withTanStackFormMask(
+        { value, onChange: (event) => setValue(event.target.value) },
+        'url',
+      ) as InputHTMLAttributes<HTMLInputElement>);
+    }
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    flushSync(() => root.render(createElement(Controlled)));
+    active = { root, host };
+
+    const input = host.querySelector('input') as HTMLInputElement;
+    await userEvent.click(input);
+    await nextFrame();
+    await userEvent.keyboard(`https://foo${'{Backspace}'.repeat(14)}`);
+    input.blur();
+    await nextFrame();
+
+    expect(input.value).toBe('');
+    expect(state).toBe('');
+  });
+});
+
 describe('withTanStackFormMask with a real TanStack form', () => {
   it('clears an incomplete value from the form on blur with clearIncomplete', async () => {
     let state: unknown;
