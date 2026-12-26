@@ -16,6 +16,22 @@ vi.mock('../utils/isServer', () => ({
   default: false,
 }));
 
+// Like the engine, leave a fresh instance on the element per apply.
+function attachTwice(
+  first: Parameters<typeof withMask>,
+  second: Parameters<typeof withMask>,
+  between: (input: HTMLInputElement) => void = () => {},
+) {
+  const maskFn = vi.fn((element: any) => { Object.assign(element, { inputmask: {} }); });
+  vi.mocked(inputmask).mockReturnValue({ mask: maskFn } as any);
+  const input = document.createElement('input');
+
+  withMask(...first)(input);
+  between(input);
+  withMask(...second)(input);
+  return maskFn;
+}
+
 describe('withMask', () => {
   beforeEach(() => {
     vi.clearAllMocks();
@@ -107,18 +123,8 @@ describe('withMask', () => {
     expect(maskFn).toHaveBeenCalledWith(input);
   });
 
-  it('returns the same callback reference for the same mask (stable identity)', () => {
-    const first = withMask('999-999');
-    const second = withMask('999-999');
-
-    expect(first).toBe(second);
-  });
-
-  it('returns the same callback reference for the same array mask', () => {
-    const first = withMask(['999-999', '9999-9999']);
-    const second = withMask(['999-999', '9999-9999']);
-
-    expect(first).toBe(second);
+  it.each([['999-999'], [['999-999', '9999-9999']]])('returns a callback per call for the same mask %j', (mask) => {
+    expect(withMask(mask)).not.toBe(withMask(mask));
   });
 
   it('returns different callbacks for different masks', () => {
@@ -133,5 +139,32 @@ describe('withMask', () => {
     const second = withMask('999-999', { placeholder: '_' });
 
     expect(first).not.toBe(second);
+  });
+
+  describe('re-attaching to an element that is already masked', () => {
+    it.each<[string, Parameters<typeof withMask>]>([
+      ['mask', ['cpf']],
+      ['mask and options', ['cpf', { placeholder: '_' }]],
+    ])('skips the apply for the same %s', (_, [mask, options]) => {
+      const maskFn = attachTwice([mask, options], [mask, options && { ...options }]);
+      expect(maskFn).toHaveBeenCalledTimes(1);
+    });
+
+    it('re-applies when the mask changes', () => {
+      expect(attachTwice(['cpf'], ['cep'])).toHaveBeenCalledTimes(2);
+    });
+
+    it('re-applies when the options change', () => {
+      const maskFn = attachTwice(['cpf', { placeholder: '_' }], ['cpf', { placeholder: '#' }]);
+      expect(maskFn).toHaveBeenCalledTimes(2);
+    });
+
+    it('re-applies when the mask was removed or replaced in between', () => {
+      const removed = attachTwice(['cpf'], ['cpf'], (input) => { Object.assign(input, { inputmask: undefined }); });
+      expect(removed).toHaveBeenCalledTimes(2);
+
+      const replaced = attachTwice(['cpf'], ['cpf'], (input) => { Object.assign(input, { inputmask: {} }); });
+      expect(replaced).toHaveBeenCalledTimes(2);
+    });
   });
 });

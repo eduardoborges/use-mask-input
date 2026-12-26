@@ -203,12 +203,12 @@ function MyForm() {
 
 ## Higher-Order Functions
 
-`withMask` and `withHookFormMask` are **not** hooks. They are plain functions that create new ref callbacks on every call. Because React treats a new ref callback as a different ref, calling these directly inside a component body causes the mask to be re-applied on every render.
+`withMask` and `withHookFormMask` are **not** hooks. They are plain functions that create new ref callbacks on every call. Because React treats a new ref callback as a different ref, calling these directly inside a component body detaches and re-attaches the ref on every render. `withMask` skips re-applying a mask that has not changed.
 
 :::warning Wrap the component with `React.memo`
 Since `withMask` and `withHookFormMask` are not hooks, they don't have internal memoization via React's lifecycle. You **must** wrap the component that uses them with `React.memo` to ensure the ref callback identity stays stable across parent re-renders.
 
-Without `memo`, every parent re-render creates a new ref callback, which detaches and re-attaches the mask. This causes flickering, cursor position loss, and degraded performance.
+Without `memo`, every parent re-render creates a new ref callback. If the mask has to be re-applied, this causes flickering, cursor position loss, and degraded performance.
 :::
 
 ### withMask
@@ -234,7 +234,7 @@ function withMask(
 A ref callback function to pass to an element's `ref` prop.
 The returned callback also exposes `unmaskedValue()` and `isComplete()`.
 
-**Caching behavior**: when called without `options`, the callback is cached by mask key so the same function identity is returned for the same mask. When `options` is provided, a new callback is created each call, so `memo` is needed.
+**Callback identity**: every call returns a new callback, so two fields with the same mask never share state. Re-attaching to an element that already has the same mask and options does not re-apply it, so the caret stays put. Options are compared shallowly: an inline function or array in `options` counts as a change.
 
 **Example**
 
