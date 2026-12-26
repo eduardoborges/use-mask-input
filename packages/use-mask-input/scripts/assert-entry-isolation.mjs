@@ -22,6 +22,12 @@ const RULES = {
   'vue.cjs': ['react', 'react-dom', 'vee-validate'],
 };
 
+/**
+ * Type entries that must import react-hook-form instead of inlining it. An
+ * inlined copy only type-checks against the exact version we built with.
+ */
+const RHF_TYPE_ENTRIES = ['index.d.mts', 'index.d.cts', 'antd.d.mts', 'antd.d.cts'];
+
 // Three shapes, and the bare side-effect import is easy to forget: `import"x"`
 // has no `from`, so a pattern anchored on `from` silently misses it.
 const IMPORT_RE = new RegExp([
@@ -77,6 +83,14 @@ for (const [entry, forbidden] of Object.entries(RULES)) {
     failures.push(`${entry}: must not reference ${leaked.join(', ')}`);
   }
 }
+
+const inlined = await Promise.all(RHF_TYPE_ENTRIES.map(async (entry) => (
+  !built.includes(entry) || !(await specifiersOf(entry)).has('react-hook-form')
+)));
+
+RHF_TYPE_ENTRIES.filter((_, i) => inlined[i]).forEach((entry) => {
+  failures.push(`${entry}: must import its types from react-hook-form`);
+});
 
 if (failures.length > 0) {
   console.error('Entry isolation check failed:');

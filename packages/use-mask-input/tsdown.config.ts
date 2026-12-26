@@ -12,7 +12,9 @@ export default defineConfig({
   format: ['esm', 'cjs'],
   target: 'es2022',
   deps: {
-    neverBundle: ['react', 'react-dom', 'vue'],
+    // react-hook-form is only imported for types. Inlined, they are a frozen copy
+    // that only matches the exact version we built with.
+    neverBundle: ['react', 'react-dom', 'react-hook-form', 'vue'],
     alwaysBundle: ['inputmask'],
   },
   dts: true,
