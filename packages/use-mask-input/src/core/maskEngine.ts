@@ -124,8 +124,59 @@ const appliedMasks = new WeakMap<object, AppliedMask>();
 
 const getInstance = (element: object): unknown => (element as { inputmask?: unknown }).inputmask;
 
+/** Every way a user edit can start, before it changes the value. */
+const EDIT_EVENTS = ['keydown', 'beforeinput', 'paste', 'cut', 'drop'];
+
+/** The value of each input at its last input event since it got focus. */
+const reportedValues = new WeakMap<EventTarget, string>();
+
+const readValue = (input: EventTarget) => String((input as HTMLInputElement).value);
+
+/** Where React keeps the last value of an input it knew about. */
+const getReactTracker = (input: EventTarget) => (
+  // eslint-disable-next-line no-underscore-dangle
+  (input as { _valueTracker?: { getValue: () => string; setValue: (value: string) => void } })
+    ._valueTracker
+);
+
+/**
+ * React ignores an input event whose value is the last one it knew about. It
+ * learns about writes through its own `value` property on the element, which
+ * Inputmask replaces, so it misses a value cleared by code and then ignores the
+ * user typing the old one back. If it is behind when an edit starts, make it
+ * take the next event whatever the value: the form may not know this one either.
+ */
+function unblockReact({ target }: Event): void {
+  const input = target as HTMLInputElement;
+  const tracker = getReactTracker(input);
+  if (tracker && tracker.getValue() !== readValue(input)) tracker.setValue('\0');
+}
+
+function noteReported({ target }: Event): void {
+  reportedValues.set(target as HTMLInputElement, readValue(target as HTMLInputElement));
+}
+
+/**
+ * Inputmask may change the value on blur, like `clearIncomplete` does, but only
+ * says so if it differs from the value at focus. Report it if the form is behind.
+ */
+function reportBlurChange({ target }: Event): void {
+  const input = target as HTMLInputElement;
+  const reported = reportedValues.get(input);
+  if (getReactTracker(input) && reported !== undefined && reported !== readValue(input)) {
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  reportedValues.delete(input);
+}
+
 /** Records that `mask` and `options` are what `element` is currently masked with. */
-export function rememberMask(element: object, mask: Mask, options?: Options): void {
+export function rememberMask(element: HTMLElement, mask: Mask, options?: Options): void {
+  // Adding the same listener again is a no-op.
+  EDIT_EVENTS.forEach((type) => element.addEventListener(type, unblockReact, true));
+  element.addEventListener('input', noteReported, true);
+  element.addEventListener('change', noteReported, true);
+  element.addEventListener('focusout', reportBlurChange);
+
   appliedMasks.set(element, {
     instance: getInstance(element), key: makeMaskCacheKey('', mask), options,
   });
@@ -260,11 +311,6 @@ export function claimMask(element: HTMLElement, mask: Mask, options?: Options): 
   if (isEcho) target.value = detached.display;
   if (detached.accessor) Object.defineProperty(target, 'value', detached.accessor);
 
-  const instance = detached.instance as {
-    opts?: Options;
-    undoValue?: string;
-    _valueGet?: (overruleRTL: boolean) => string;
-  };
   if (isEcho) {
     const { activeElement } = target.getRootNode() as Document | ShadowRoot;
     if (target === activeElement) target.setSelectionRange(...detached.selection);
@@ -272,13 +318,10 @@ export function claimMask(element: HTMLElement, mask: Mask, options?: Options): 
     // A native form reset, which RHF's `reset()` does, changes what the input shows
     // behind Inputmask's back, and the mask catches up only a timeout later.
     // (With `autoUnmask`, also an alias default, value and display differ anyway.)
-    const wasBypassed = !instance.opts?.autoUnmask && !detached.display.includes(detached.value);
+    const { opts } = detached.instance as { opts?: Options };
+    const wasBypassed = !opts?.autoUnmask && !detached.display.includes(detached.value);
     if (current !== detached.display || wasBypassed) target.value = current;
   }
-
-  // On blur Inputmask fires `change` if the value is not this one. The form has
-  // already seen the current value, so it must hear about `clearIncomplete`.
-  instance.undoValue = instance._valueGet?.(true);
   return true;
 }
 
@@ -351,4 +394,54 @@ export function syncUnmaskedOnSubmit(
     active.notify = undefined;
     queueMicrotask(() => { if (!active.notify) active.remove(); });
   };
+}
+
+/** Register options that Inputmask has no use for. `min` and `max` belong to both. */
+const REGISTER_ONLY = new Set([
+  'required', 'maxLength', 'minLength', 'pattern', 'validate', 'valueAsNumber', 'valueAsDate',
+  'setValueAs', 'shouldUnregister', 'onChange', 'onBlur', 'disabled', 'deps', 'value',
+]);
+
+const isPlainObject = (value: unknown): value is Record<string, unknown> => (
+  typeof value === 'object' && value !== null
+);
+
+/** Structural equality where any two functions are equal. */
+function sameShape(a: unknown, b: unknown): boolean {
+  if (typeof a === 'function' && typeof b === 'function') return true;
+  if (a instanceof RegExp && b instanceof RegExp) return String(a) === String(b);
+  if (!isPlainObject(a) || !isPlainObject(b)) return Object.is(a, b);
+
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length
+    && keys.every((key) => key in b && sameShape(a[key], b[key]));
+}
+
+const maskOptionsOf = (options: Options = {}): Record<string, unknown> => (
+  Object.fromEntries(Object.entries(options).filter(([key]) => !REGISTER_ONLY.has(key)))
+);
+
+/**
+ * Whether going from one set of options to the other needs a new mask, which moves
+ * the caret. Callers write options inline, so new functions and form rules don't.
+ */
+export function needsRebuild(previous?: Options, next?: Options): boolean {
+  return !sameShape(maskOptionsOf(previous), maskOptionsOf(next));
+}
+
+/** Copy of `options` whose callbacks run the ones in `getLatest()`. */
+export function withLiveCallbacks(
+  options: Options | undefined,
+  getLatest: () => Options | undefined,
+): Options | undefined {
+  if (!options) return options;
+
+  return Object.fromEntries(Object.entries(options).map(([key, value]) => {
+    if (typeof value !== 'function') return [key, value];
+
+    return [key, function live(this: unknown, ...args: unknown[]) {
+      const latest = (getLatest() as Record<string, unknown> | undefined)?.[key];
+      return (typeof latest === 'function' ? latest : value).apply(this, args);
+    }];
+  })) as Options;
 }

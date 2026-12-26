@@ -4,7 +4,8 @@ import {
 } from 'vitest';
 
 import {
-  applyMaskToElement, createMaskInstance, formatWithMask, isValidWithMask, unformatWithMask,
+  applyMaskToElement, createMaskInstance, formatWithMask, isValidWithMask, needsRebuild,
+  unformatWithMask, withLiveCallbacks,
 } from './maskEngine';
 
 type MaskInstance = ReturnType<typeof createMaskInstance>;
@@ -203,6 +204,108 @@ describe('maskEngine', () => {
         expect.objectContaining({ mask: '999.999.999-99' }),
       );
       expect(result).toBe('12345678900');
+    });
+  });
+
+  describe('keeping React up to date', () => {
+    function setup(known: string) {
+      const input = document.createElement('input');
+      const tracker = {
+        known,
+        getValue: () => tracker.known,
+        setValue: (value: string) => { tracker.known = value; },
+      };
+      Object.assign(input, { _valueTracker: tracker });
+      const onChange = vi.fn();
+      input.addEventListener('change', onChange);
+      applyMaskToElement(input, '9');
+      const send = (...types: string[]) => types.forEach((type) => input.dispatchEvent(new Event(type)));
+      return {
+        input, tracker, onChange, send,
+      };
+    }
+
+    it('makes React take the next event when it missed a value written by code', () => {
+      const { input, tracker, send } = setup('5');
+      input.value = '';
+      send('beforeinput');
+      expect(tracker.known).not.toBe('');
+      expect(tracker.known).not.toBe('5');
+    });
+
+    it('does nothing when React knows the value', () => {
+      const { input, tracker, send } = setup('5');
+      input.value = '5';
+      send('beforeinput');
+      expect(tracker.known).toBe('5');
+    });
+
+    it('reports a value that changed after the last input event, on blur', () => {
+      const { input, onChange, send } = setup('5');
+      input.value = '5';
+      send('input');
+      input.value = '';
+      send('focusout');
+      expect(onChange).toHaveBeenCalledTimes(1);
+
+      send('focusout');
+      expect(onChange).toHaveBeenCalledTimes(1);
+    });
+
+    it('stays quiet on blur when nothing was edited', () => {
+      const { input, onChange, send } = setup('raw');
+      input.value = 'masked';
+      send('keydown', 'focusout');
+      expect(onChange).not.toHaveBeenCalled();
+    });
+
+    it('leaves an input React does not track alone', () => {
+      const input = document.createElement('input');
+      applyMaskToElement(input, '9');
+      const onChange = vi.fn();
+      input.addEventListener('change', onChange);
+      ['beforeinput', 'input'].forEach((type) => input.dispatchEvent(new Event(type)));
+      input.value = 'changed on blur';
+      input.dispatchEvent(new Event('focusout'));
+      expect(onChange).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('needsRebuild', () => {
+    it.each<[string, object | undefined, object | undefined, boolean]>([
+      ['nothing', undefined, undefined, false],
+      ['equal nested values', { definitions: { x: { validator: '[0-9]' } } }, { definitions: { x: { validator: '[0-9]' } } }, false],
+      ['a nested value', { definitions: { x: { validator: '[0-9]' } } }, { definitions: { x: { validator: '[a-z]' } } }, true],
+      ['a new function', { oncomplete: () => 1 }, { oncomplete: () => 2 }, false],
+      ['a function that appears', {}, { oncomplete: () => 1 }, true],
+      ['a primitive', { placeholder: '_' }, { placeholder: '#' }, true],
+      ['an equal pattern', { regex: /a/ }, { regex: /a/ }, false],
+      ['a different pattern', { regex: /a/ }, { regex: /b/ }, true],
+      ['form rules only', { required: 'x', disabled: true }, { required: 'y' }, false],
+    ])('compares %s', (_, previous, next, expected) => {
+      expect(needsRebuild(previous, next)).toBe(expected);
+    });
+  });
+
+  describe('withLiveCallbacks', () => {
+    it('runs the latest callback with the same `this` and arguments', () => {
+      const first = vi.fn();
+      const second = vi.fn(function latest(this: unknown) { return this; });
+      let current: object | undefined = { oncomplete: first, placeholder: '_' };
+      const live = withLiveCallbacks(current, () => current) as unknown as {
+        oncomplete: (value: number) => unknown;
+        placeholder: string;
+      };
+      current = { oncomplete: second };
+
+      expect(live.placeholder).toBe('_');
+      expect(live.oncomplete(1)).toBe(live);
+      expect(second).toHaveBeenCalledWith(1);
+      expect(first).not.toHaveBeenCalled();
+
+      current = undefined;
+      live.oncomplete(2);
+      expect(first).toHaveBeenCalledWith(2);
     });
   });
 });

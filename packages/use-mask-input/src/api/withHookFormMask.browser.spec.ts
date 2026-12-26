@@ -218,6 +218,22 @@ describe('withHookFormMask staying in sync with the form', () => {
     expect(form.getValues('a')).toBe('');
   });
 
+  it('does not touch the form when the user only tabs through a field', async () => {
+    const changes: string[] = [];
+    function Tabbed() {
+      form = useForm({ defaultValues: { a: '12345678901' } });
+      const field = withHookFormMask(form.register('a', { onChange: (event) => { changes.push(event.target.value); } }), 'cpf');
+      return createElement('div', null, createElement('input', field), createElement('button', null, 'x'));
+    }
+    const input = mountElement(createElement(Tabbed));
+    await focus(input);
+    await userEvent.keyboard('{Tab}');
+    await nextFrame();
+
+    expect(document.activeElement).not.toBe(input);
+    expect(changes).toEqual([]);
+  });
+
   it('applies a mask that changes between renders', async () => {
     const input = mount({ mask: '999-999' });
     await focus(input);

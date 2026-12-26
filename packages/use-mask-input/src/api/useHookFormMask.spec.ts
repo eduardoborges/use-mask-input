@@ -326,4 +326,49 @@ describe('useHookFormMask', () => {
     expect(descriptor?.enumerable).toBe(false);
     expect((registration as unknown as { prevRef: typeof prevRef }).prevRef).toBe(prevRef);
   });
+
+  describe('when options change between renders', () => {
+    function setup(first: object, second: object) {
+      vi.mocked(inputmask).mockReturnValue({ mask: vi.fn() } as any);
+      const onChange = vi.fn();
+      const register = vi.fn(() => ({ ref: vi.fn(), onChange, onBlur: vi.fn(), name: 'a' }));
+      const form = document.createElement('form');
+      const input = form.appendChild(document.createElement('input'));
+      const { result, rerender } = renderHook(
+        ({ options }) => useHookFormMask(register as unknown as UseFormRegister<FieldValues>)('a', '99', options),
+        { initialProps: { options: first } },
+      );
+      result.current.ref(input);
+      const applied = vi.mocked(inputmask).mock.calls.length;
+      rerender({ options: second });
+      return {
+        form, input, onChange, ref: result.current.ref, applied,
+      };
+    }
+
+    it('masks again with the new ones', () => {
+      const { applied } = setup({ placeholder: '_' }, { placeholder: '#' });
+
+      expect(inputmask).toHaveBeenCalledTimes(applied + 1);
+      expect(inputmask).toHaveBeenLastCalledWith(expect.objectContaining({ placeholder: '#' }));
+    });
+
+    it('keeps the mask when only functions or form rules changed', () => {
+      const { applied } = setup({ validate: () => true, required: 'a' }, { validate: () => false, required: 'b' });
+
+      expect(inputmask).toHaveBeenCalledTimes(applied);
+    });
+
+    it('hands the form the raw value on submit with removeMaskOnSubmit', () => {
+      const {
+        form, input, onChange, ref,
+      } = setup({}, { removeMaskOnSubmit: true });
+      form.dispatchEvent(new Event('submit'));
+      expect(onChange).toHaveBeenCalledWith({ target: input, type: 'change' });
+
+      ref(null);
+      form.dispatchEvent(new Event('submit'));
+      expect(onChange).toHaveBeenCalledTimes(1);
+    });
+  });
 });
