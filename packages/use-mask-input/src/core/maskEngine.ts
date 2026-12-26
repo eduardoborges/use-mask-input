@@ -6,6 +6,7 @@ import { isHTMLElement } from './elementResolver';
 import {
   makeMaskCacheKey, moduleInterop, removeMask, sameOptions,
 } from '../utils';
+import isServer from '../utils/isServer';
 
 import type { Mask, Options } from '../types';
 
@@ -169,30 +170,112 @@ export function applyMaskToElement(
   rememberMask(target, mask, options);
 }
 
-/** Elements whose ref came off and whose mask goes with it unless they re-attach. */
-const pendingRemovals = new Set<HTMLElement>();
+interface RenderedMask { key: string; options?: Options }
+
+/** Masks the `with*` form helpers were called for during the current task. */
+const renderedMasks = new Set<RenderedMask>();
+
+/** Inputs whose ref came off with the mask left on, and that mask's instance. */
+const pendingRemovals = new WeakMap<HTMLElement, unknown>();
 
 /**
- * Ref attach for callbacks whose identity changes between renders. Pairs with
- * `detachMask`; leaves an unchanged mask alone.
+ * Notes that a form helper just rendered a field with this mask. React renders
+ * and commits in one task, so `detachMask` can tell a re-render from a detach.
  */
-export function attachMask(element: HTMLElement, mask: Mask, options?: Options): void {
-  pendingRemovals.delete(element);
-  if (isMaskApplied(resolveMaskTarget(element), mask, options)) return;
+export function noteMaskRender(name: string, mask: Mask, options?: Options): void {
+  if (isServer) return;
 
-  applyMaskToElement(element, mask, options);
+  const rendered = { key: makeMaskCacheKey(name, mask), options };
+  renderedMasks.add(rendered);
+  queueMicrotask(() => renderedMasks.delete(rendered));
+}
+
+const findRendered = (name: string, mask: Mask, options?: Options): RenderedMask[] => {
+  const key = makeMaskCacheKey(name, mask);
+  return [...renderedMasks].filter(
+    (rendered) => rendered.key === key && sameOptions(rendered.options, options),
+  );
+};
+
+/** The rendered field got its element, so a later detach in this task is a real one. */
+export function noteMaskAttach(name: string, mask: Mask, options?: Options): void {
+  findRendered(name, mask, options).forEach((rendered) => renderedMasks.delete(rendered));
 }
 
 /**
- * Ref detach for callbacks whose identity changes between renders. React calls
- * the old ref with `null` and the new one with the element in the same commit,
- * so removal waits a microtask: only an element nobody re-attached loses its mask.
+ * Ref detach for the form helpers, whose ref changes on every render.
+ *
+ * If the same field was just rendered with the same mask, its new ref is about to
+ * get this element back, and the mask stays: rebuilding it mid-typing loses the
+ * caret and state the value alone does not carry, like a trailing decimal point.
+ * Anything else removes it right here, because React or the form library may
+ * write another field's value to the element before the next ref runs.
  */
-export function detachMask(element: HTMLElement | null): void {
+export function detachMask(
+  element: HTMLElement | null,
+  name: string,
+  mask: Mask,
+  options?: Options,
+): void {
   if (!element) return;
 
-  pendingRemovals.add(element);
+  if (findRendered(name, mask, options).length === 0) {
+    removeMask(element);
+    return;
+  }
+
+  const target = resolveMaskTarget(element);
+  const instance = getInstance(target);
+  pendingRemovals.set(target, instance);
   queueMicrotask(() => {
-    if (pendingRemovals.delete(element)) removeMask(element);
+    // Someone else may have re-masked it, or claimed it, in the meantime.
+    if (!pendingRemovals.delete(target) || getInstance(target) !== instance) return;
+    removeMask(target);
   });
+}
+
+/**
+ * Whether `element` still carries exactly this mask. If so it is kept, even when
+ * its previous ref came off; if not, the caller has to apply it.
+ */
+export function claimMask(element: HTMLElement, mask: Mask, options?: Options): boolean {
+  const target = resolveMaskTarget(element);
+  if (!isMaskApplied(target, mask, options)) return false;
+
+  pendingRemovals.delete(target);
+  return true;
+}
+
+/**
+ * The value `element` would show once masked, without masking it.
+ * Measured on a clone: masking and unmasking the element itself would replace
+ * React's `value` tracking on it, and the static `format` drops integer parts.
+ */
+export function previewMaskedValue(element: HTMLInputElement, mask: Mask, options?: Options): string {
+  const probe = element.cloneNode() as HTMLInputElement;
+  probe.value = element.value;
+  createMaskInstance(mask, options).mask(probe);
+  const { value } = probe;
+  removeMask(probe);
+  return value;
+}
+
+/**
+ * Hands the raw value to the form on submit, for `removeMaskOnSubmit`. Inputmask
+ * unmasks the element during the submit event, but form libraries submit their
+ * own state, which still holds the masked value. Call it after masking, so this
+ * listener runs after Inputmask's.
+ */
+export function syncUnmaskedOnSubmit(
+  element: HTMLElement,
+  options: Options | undefined,
+  notify: (input: HTMLInputElement) => void,
+): (() => void) | undefined {
+  if (!options?.removeMaskOnSubmit) return undefined;
+
+  const input = resolveMaskTarget(element) as HTMLInputElement;
+  const { form } = input;
+  const listener = () => notify(input);
+  form?.addEventListener('submit', listener);
+  return () => form?.removeEventListener('submit', listener);
 }

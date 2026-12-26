@@ -1,4 +1,5 @@
 /* eslint-disable import-x/no-extraneous-dependencies */
+import { useForm } from '@tanstack/react-form';
 import { createElement, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -9,9 +10,10 @@ import { userEvent } from 'vitest/browser';
 
 import withTanStackFormMask from './withTanStackFormMask';
 
-import type { InputHTMLAttributes } from 'react';
+import type { AnyFieldApi } from '@tanstack/react-form';
+import type { FormEvent, InputHTMLAttributes } from 'react';
 import type { Root } from 'react-dom/client';
-import type { Mask, TanStackFormInputProps } from '../types';
+import type { Mask, Options, TanStackFormInputProps } from '../types';
 
 /**
  * A field value is controlled, so every keystroke renders and hands React a new
@@ -21,7 +23,7 @@ import type { Mask, TanStackFormInputProps } from '../types';
 let active: { root: Root; host: HTMLDivElement } | null = null;
 let setShown: (shown: boolean) => void;
 
-function Field({ mask, withRef }: { mask: Mask; withRef: boolean }) {
+function Field({ mask, withRef, options }: { mask: Mask; withRef: boolean; options?: Options }) {
   const [value, setValue] = useState('');
   const [shown, updateShown] = useState(true);
   setShown = (next) => flushSync(() => updateShown(next));
@@ -35,15 +37,15 @@ function Field({ mask, withRef }: { mask: Mask; withRef: boolean }) {
   };
   return createElement(
     'input',
-    withTanStackFormMask(props, mask) as InputHTMLAttributes<HTMLInputElement>,
+    withTanStackFormMask(props, mask, options) as InputHTMLAttributes<HTMLInputElement>,
   );
 }
 
-function mount(mask: Mask, withRef: boolean): HTMLInputElement {
+function mount(mask: Mask, withRef: boolean, options?: Options): HTMLInputElement {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
-  flushSync(() => root.render(createElement(Field, { mask, withRef })));
+  flushSync(() => root.render(createElement(Field, { mask, withRef, options })));
   active = { root, host };
   return host.querySelector('input') as HTMLInputElement;
 }
@@ -79,6 +81,17 @@ describe.each([
     expect(input.value).toBe(erased);
   });
 
+  it('clears an incomplete value on blur with clearIncomplete', async () => {
+    const input = mount('99/99/9999', withRef, { clearIncomplete: true });
+    await userEvent.click(input);
+    await nextFrame();
+    await userEvent.keyboard('2');
+    input.blur();
+    await nextFrame();
+
+    expect(input.value).toBe('');
+  });
+
   it('removes the mask once the input unmounts', async () => {
     const input = mount('cpf', withRef);
     expect(input.inputmask).toBeDefined();
@@ -89,3 +102,72 @@ describe.each([
     expect(input.inputmask).toBeUndefined();
   });
 });
+
+describe('withTanStackFormMask when inputs change fields', () => {
+  it('shows full values after two fields swap inputs', () => {
+    let swap: () => void = () => {};
+    const fields = [
+      { name: 'cpf', value: '12345678901', mask: 'cpf' },
+      { name: 'cnpj', value: '12345678000199', mask: 'cnpj' },
+    ];
+    function Swap() {
+      const [order, setOrder] = useState([0, 1]);
+      swap = () => flushSync(() => setOrder([1, 0]));
+      return createElement('div', null, ...order.map((i) => createElement('input', withTanStackFormMask(
+        { name: fields[i].name, value: fields[i].value, onChange: () => {} },
+        fields[i].mask,
+      ) as InputHTMLAttributes<HTMLInputElement>)));
+    }
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    flushSync(() => root.render(createElement(Swap)));
+    active = { root, host };
+
+    swap();
+
+    expect([...host.querySelectorAll('input')].map((input) => input.value))
+      .toEqual(['12.345.678/0001-99', '123.456.789-01']);
+  });
+});
+
+describe('withTanStackFormMask with a real TanStack form', () => {
+  it('submits the raw value with removeMaskOnSubmit', async () => {
+    let submitted: unknown;
+    function RealForm() {
+      const form = useForm({
+        defaultValues: { a: '' },
+        onSubmit: ({ value }) => { submitted = value; },
+      });
+      return createElement(
+        'form',
+        { onSubmit: (event: FormEvent) => { event.preventDefault(); form.handleSubmit(); } },
+        createElement(form.Field, { name: 'a' } as never, ((field: AnyFieldApi) => createElement(
+          'input',
+          withTanStackFormMask({
+            name: field.name,
+            value: field.state.value,
+            onChange: (event) => field.handleChange(event.target.value),
+          }, 'phone-br', { removeMaskOnSubmit: true }) as InputHTMLAttributes<HTMLInputElement>,
+        )) as never),
+        createElement('button', null, 'go'),
+      );
+    }
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    flushSync(() => root.render(createElement(RealForm)));
+    active = { root, host };
+
+    const input = host.querySelector('input') as HTMLInputElement;
+    await userEvent.click(input);
+    await nextFrame();
+    await userEvent.keyboard('11987654321');
+    expect(input.value).toBe('(11) 98765-4321');
+    await userEvent.click(host.querySelector('button') as HTMLButtonElement);
+    await nextFrame();
+
+    expect(submitted).toEqual({ a: '11987654321' });
+  });
+});
+

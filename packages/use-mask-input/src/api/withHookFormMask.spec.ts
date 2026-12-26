@@ -197,8 +197,9 @@ describe('withHookFormMask', () => {
       } = setup();
       const first = render();
       first(input);
+      const second = render();
       first(null);
-      render()(input);
+      second(input);
       await Promise.resolve();
 
       expect(maskFn).toHaveBeenCalledTimes(1);
@@ -209,21 +210,47 @@ describe('withHookFormMask', () => {
       const { input, maskFn, render } = setup();
       const first = render();
       first(input);
+      const second = render('99-99');
       first(null);
-      render('99-99')(input);
+      second(input);
 
       expect(maskFn).toHaveBeenCalledTimes(2);
     });
 
-    it('removes the mask when the element does not come back', async () => {
+    it('removes the mask right away when nothing rendered the field again', () => {
       const { input, remove, render } = setup();
       const ref = render();
       ref(input);
       ref(null);
-      await Promise.resolve();
 
       expect(remove).toHaveBeenCalledTimes(1);
     });
+  });
+
+  it('shows react-hook-form an existing value masked', () => {
+    vi.mocked(inputmask).mockReturnValue({
+      mask: (element: HTMLInputElement) => { Object.assign(element, { value: `<${element.value}>` }); },
+    } as any);
+    const input = document.createElement('input');
+    input.value = '1';
+    const seen: string[] = [];
+    const register = createRegister({ ref: () => { seen.push(input.value); } });
+
+    withHookFormMask(register, '9').ref(input);
+
+    expect(seen).toEqual(['<1>']);
+  });
+
+  it('hands react-hook-form the unmasked value on submit with removeMaskOnSubmit', () => {
+    vi.mocked(inputmask).mockReturnValue({ mask: vi.fn() } as any);
+    const register = createRegister();
+    const form = document.createElement('form');
+    const input = form.appendChild(document.createElement('input'));
+
+    withHookFormMask(register, '9', { removeMaskOnSubmit: true }).ref(input);
+    form.dispatchEvent(new Event('submit'));
+
+    expect(register.onChange).toHaveBeenCalledWith({ target: input, type: 'change' });
   });
 
   it('lets react-hook-form write the value before masking (#193)', () => {

@@ -1,0 +1,14 @@
+diff --git a/lib/validation.js b/lib/validation.js
+index 50e13b3f0899165b0329a8a2a691c601a226c04f..b8441e72fc17bb497e61ee7ec8553f0701119b6a 100644
+--- a/lib/validation.js
++++ b/lib/validation.js
+@@ -160,9 +160,6 @@ function alternate(maskPos, c, strict, fromIsValid, rAltPos, selection) {
+             true
+           ))
+         ) {
+-          if (isComplete.call(inputmask, getBuffer.call(inputmask))) {
+-            isValidRslt = returnRslt; // keep previous result if any
+-          }
+           break;
+         }
+         if (i === resultPos) {

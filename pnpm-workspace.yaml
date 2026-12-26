@@ -52,3 +52,6 @@ overrides:
   'sharp@<0.35.5': '>=0.35.5'
   'tinypool@<2.1.2': '>=2.1.2'
   'postcss-selector-parser@<7.1.6': '>=7.1.6'
+
+patchedDependencies:
+  inputmask@5.0.10-beta.61: patches/inputmask@5.0.10-beta.61.patch

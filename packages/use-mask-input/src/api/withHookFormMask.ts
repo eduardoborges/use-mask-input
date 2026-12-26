@@ -1,5 +1,10 @@
-import { attachMask, detachMask } from '../core';
-import { makeMaskCacheKey, setPrevRef, setValueApi } from '../utils';
+import {
+  applyMaskToElement, claimMask, detachMask, findInputElement, noteMaskAttach, noteMaskRender,
+  previewMaskedValue, syncUnmaskedOnSubmit,
+} from '../core';
+import {
+  makeMaskCacheKey, removeMask, setPrevRef, setValueApi,
+} from '../utils';
 
 import type { RefCallback } from 'react';
 import type { FieldValues } from 'react-hook-form';
@@ -51,14 +56,37 @@ export default function withHookFormMask(
   const maskCache = refCache.get(ref);
   const cacheKey = makeMaskCacheKey(register.name, mask);
 
+  noteMaskRender(register.name, mask, options);
+
   if (!maskCache?.has(cacheKey)) {
+    let stopSubmitSync: (() => void) | undefined;
+
     const maskedRef = ((input: HTMLElement | null) => {
-      if (!input) detachMask(maskedRef.currentElement ?? null);
+      stopSubmitSync?.();
+      if (!input) detachMask(maskedRef.currentElement ?? null, register.name, mask, options);
       maskedRef.currentElement = input;
-      // RHF first: it writes the field's value onto the element, and masking
-      // before that leaves Inputmask's buffer out of sync with it (#193).
-      ref(input);
-      if (input) attachMask(input, mask, options);
+      if (!input) {
+        ref(input);
+        return;
+      }
+
+      noteMaskAttach(register.name, mask, options);
+      if (claimMask(input, mask, options)) {
+        ref(input);
+      } else {
+        removeMask(input);
+        // RHF reads an input's own `defaultValue` off the element: show it masked.
+        const field = findInputElement(input) as HTMLInputElement | null;
+        if (field?.value) field.value = previewMaskedValue(field, mask, options);
+        // RHF before the mask: it writes the field's value onto the element, and
+        // masking first leaves Inputmask's buffer out of sync with it (#193).
+        ref(input);
+        applyMaskToElement(input, mask, options);
+      }
+
+      stopSubmitSync = syncUnmaskedOnSubmit(input, options, (target) => {
+        register.onChange({ target, type: 'change' });
+      });
     }) as MaskedRefCallback;
 
     maskCache?.set(cacheKey, maskedRef);

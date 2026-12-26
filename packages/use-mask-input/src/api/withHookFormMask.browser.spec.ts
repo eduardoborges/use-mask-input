@@ -8,8 +8,10 @@ import {
 } from 'vitest';
 import { userEvent } from 'vitest/browser';
 
+import useMaskInput from './useMaskInput';
 import withHookFormMask from './withHookFormMask';
 
+import type { ReactElement } from 'react';
 import type { Root } from 'react-dom/client';
 import type { UseFormReturn } from 'react-hook-form';
 import type { Mask, Options } from '../types';
@@ -23,6 +25,7 @@ let active: { root: Root; host: HTMLDivElement } | null = null;
 let form: UseFormReturn<{ a: string }>;
 let setMask: (mask: Mask) => void;
 let setShown: (shown: boolean) => void;
+let submitted: unknown;
 
 interface Props { mask: Mask; options?: Options; defaultValue?: string }
 
@@ -37,14 +40,16 @@ function Form({ mask: initialMask, options, defaultValue = '' }: Props) {
   return createElement('input', withHookFormMask(form.register('a'), mask, options && { ...options }));
 }
 
-function mount(props: Props): HTMLInputElement {
+function mountElement(element: ReactElement): HTMLInputElement {
   const host = document.createElement('div');
   document.body.appendChild(host);
   const root = createRoot(host);
-  flushSync(() => root.render(createElement(Form, props)));
+  flushSync(() => root.render(element));
   active = { root, host };
   return host.querySelector('input') as HTMLInputElement;
 }
+
+const mount = (props: Props) => mountElement(createElement(Form, props));
 
 afterEach(() => {
   active?.root.unmount();
@@ -154,3 +159,93 @@ describe('withHookFormMask staying in sync with the form', () => {
     expect(input.inputmask).toBeUndefined();
   });
 });
+
+describe('withHookFormMask handing one element to something else', () => {
+  let toggle: () => void;
+
+  function mountToggle(render: (on: boolean) => ReactElement): HTMLInputElement {
+    function Toggle() {
+      const [on, setOn] = useState(false);
+      toggle = () => flushSync(() => setOn(true));
+      return render(on);
+    }
+    return mountElement(createElement(Toggle));
+  }
+
+  it('shows the full value when React reuses the input for another field', async () => {
+    const input = mountToggle((on) => {
+      form = useForm({ defaultValues: { a: '12345678901', b: '12345678000199' } }) as never;
+      const { register } = form as unknown as UseFormReturn<{ a: string; b: string }>;
+      return createElement('input', on
+        ? withHookFormMask(register('b'), 'cnpj')
+        : withHookFormMask(register('a'), 'cpf'));
+    });
+    toggle();
+    await nextFrame();
+
+    expect(input.value).toBe('12.345.678/0001-99');
+  });
+
+  it('shows the full value when the input goes to a plain field', async () => {
+    const input = mountToggle((on) => {
+      form = useForm({ defaultValues: { a: '12345678901', b: 'hello' } }) as never;
+      const { register } = form as unknown as UseFormReturn<{ a: string; b: string }>;
+      return createElement('input', on ? register('b') : withHookFormMask(register('a'), 'cpf'));
+    });
+    toggle();
+    await nextFrame();
+
+    expect(input.value).toBe('hello');
+    expect(input.inputmask).toBeUndefined();
+  });
+
+  it('keeps the mask another API applies to the same input', async () => {
+    const input = mountToggle((on) => {
+      form = useForm();
+      const ref = useMaskInput({ mask: 'cpf' });
+      return createElement('input', on ? { ref } : withHookFormMask(form.register('a'), 'cpf'));
+    });
+    toggle();
+    await focus(input);
+    await userEvent.keyboard('12345678901');
+
+    expect(input.value).toBe('123.456.789-01');
+  });
+});
+
+describe('withHookFormMask values react-hook-form sees', () => {
+  it.each([
+    ['cpf', '12345678901', undefined, '123.456.789-01'],
+    ['cpf', '123.456.789-01', { autoUnmask: true }, '12345678901'],
+    ['decimal', '12.34', undefined, '12.34'],
+  ] as [Mask, string, Options | undefined, string][])('reads an uncontrolled defaultValue through %s', (mask, defaultValue, options, expected) => {
+    function Uncontrolled() {
+      form = useForm();
+      return createElement('input', { ...withHookFormMask(form.register('a'), mask, options), defaultValue });
+    }
+    mountElement(createElement(Uncontrolled));
+
+    expect(form.getValues('a')).toBe(expected);
+  });
+
+  it('submits the raw value with removeMaskOnSubmit', async () => {
+    function Submit() {
+      form = useForm({ defaultValues: { a: '' } });
+      form.watch('a');
+      return createElement(
+        'form',
+        { onSubmit: form.handleSubmit((data) => { submitted = data; }) },
+        createElement('input', withHookFormMask(form.register('a'), 'phone-br', { removeMaskOnSubmit: true })),
+        createElement('button', null, 'go'),
+      );
+    }
+    const input = mountElement(createElement(Submit));
+    await focus(input);
+    await userEvent.keyboard('11987654321');
+    await userEvent.click(document.querySelector('button') as HTMLButtonElement);
+    await nextFrame();
+
+    expect(submitted).toEqual({ a: '11987654321' });
+  });
+});
+

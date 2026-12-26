@@ -196,4 +196,86 @@ describe('withTanStackFormMask', () => {
       expect(Object.hasOwn(result, 'prevRef')).toBe(true);
     });
   });
+
+  describe('re-attaching with the new ref of a re-render', () => {
+    function setup() {
+      const maskFn = vi.fn((element: any) => {
+        Object.assign(element, {
+          inputmask: { remove: () => { Object.assign(element, { inputmask: undefined }); } },
+        });
+      });
+      vi.mocked(inputmask).mockReturnValue({ mask: maskFn } as any);
+      const onChange = vi.fn();
+      const render = (mask = '999-999', options?: { removeMaskOnSubmit: boolean }) => (
+        withTanStackFormMask({ name: 'a', value: '1', onChange }, mask, options).ref
+      );
+      const input = document.createElement('input');
+      input.value = '1';
+      return {
+        input, maskFn, onChange, render,
+      };
+    }
+
+    it('keeps the mask when the same field renders again', async () => {
+      const { input, maskFn, render } = setup();
+      const first = render();
+      first(input);
+      const second = render();
+      first(null);
+      second(input);
+      await Promise.resolve();
+
+      expect(maskFn).toHaveBeenCalledTimes(1);
+      expect(input.inputmask).toBeDefined();
+    });
+
+    it('removes the mask right away when nothing rendered the field again', () => {
+      const { input, render } = setup();
+      const ref = render();
+      ref(input);
+      ref(null);
+
+      expect(input.inputmask).toBeUndefined();
+    });
+
+    it('removes the mask when the field rendered but its ref never attached', async () => {
+      const { input, render } = setup();
+      const ref = render();
+      ref(input);
+      render();
+      ref(null);
+      expect(input.inputmask).toBeDefined();
+      await Promise.resolve();
+
+      expect(input.inputmask).toBeUndefined();
+    });
+
+    it('re-applies and restores the value on an input that still has another field\'s mask', () => {
+      const { input, maskFn, render } = setup();
+      const first = render();
+      first(input);
+      const second = render('99-99');
+      render();
+      first(null);
+      input.value = 'cut';
+      second(input);
+
+      expect(maskFn).toHaveBeenCalledTimes(2);
+      expect(input.value).toBe('1');
+    });
+
+    it('hands the form the unmasked value on submit with removeMaskOnSubmit', () => {
+      const { input, onChange, render } = setup();
+      const form = document.createElement('form');
+      form.appendChild(input);
+      const ref = render('999-999', { removeMaskOnSubmit: true });
+      ref(input);
+      form.dispatchEvent(new Event('submit'));
+      expect(onChange).toHaveBeenCalledWith(expect.objectContaining({ target: input }));
+
+      ref(null);
+      form.dispatchEvent(new Event('submit'));
+      expect(onChange).toHaveBeenCalledTimes(1);
+    });
+  });
 });
