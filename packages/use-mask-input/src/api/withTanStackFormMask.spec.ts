@@ -229,39 +229,66 @@ describe('withTanStackFormMask', () => {
       expect(input.inputmask).toBeDefined();
     });
 
-    it('removes the mask right away when nothing rendered the field again', () => {
+    it('removes the mask when the element does not come back, keeping what was written', async () => {
       const { input, render } = setup();
       const ref = render();
       ref(input);
       ref(null);
-
-      expect(input.inputmask).toBeUndefined();
-    });
-
-    it('removes the mask when the field rendered but its ref never attached', async () => {
-      const { input, render } = setup();
-      const ref = render();
-      ref(input);
-      render();
-      ref(null);
-      expect(input.inputmask).toBeDefined();
+      input.value = 'other field';
       await Promise.resolve();
 
       expect(input.inputmask).toBeUndefined();
+      expect(input.value).toBe('other field');
     });
 
-    it('re-applies and restores the value on an input that still has another field\'s mask', () => {
+    it('re-applies when the mask changed, keeping what was written', () => {
       const { input, maskFn, render } = setup();
       const first = render();
       first(input);
       const second = render('99-99');
-      render();
       first(null);
-      input.value = 'cut';
+      input.value = 'other field';
       second(input);
 
       expect(maskFn).toHaveBeenCalledTimes(2);
-      expect(input.value).toBe('1');
+      expect(input.value).toBe('other field');
+    });
+
+    it('lets go of `value` between detach and re-attach, then takes it back', () => {
+      const { input, maskFn, render } = setup();
+      const intercepted: string[] = [];
+      const ref = render();
+      ref(input);
+      const accessor = { get: () => 'raw', set: (value: string) => { intercepted.push(value); }, configurable: true };
+      Object.defineProperty(input, 'value', accessor);
+      const second = render();
+      ref(null);
+      input.value = 'raw';
+      expect(intercepted).toEqual([]);
+
+      second(input);
+      expect(maskFn).toHaveBeenCalledTimes(1);
+      expect(intercepted).toEqual([]);
+
+      ref(null);
+      second(null);
+      input.value = 'new';
+      render()(input);
+      expect(intercepted).toEqual(['new']);
+    });
+
+    it('uses the latest onChange when a stable ref outlives the render', () => {
+      const { input } = setup();
+      const form = document.createElement('form');
+      form.appendChild(input);
+      const [ref, stale, latest] = [vi.fn(), vi.fn(), vi.fn()];
+      const options = { removeMaskOnSubmit: true };
+      withTanStackFormMask({ name: 'a', ref, onChange: stale }, '9', options).ref(input);
+      withTanStackFormMask({ name: 'a', ref, onChange: latest }, '9', options);
+      form.dispatchEvent(new Event('submit'));
+
+      expect(stale).not.toHaveBeenCalled();
+      expect(latest).toHaveBeenCalledTimes(1);
     });
 
     it('hands the form the unmasked value on submit with removeMaskOnSubmit', () => {

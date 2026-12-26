@@ -1,5 +1,5 @@
 import {
-  applyMaskToElement, claimMask, detachMask, findInputElement, noteMaskAttach, noteMaskRender,
+  applyMaskToElement, claimMask, detachMask, discardDetachedMask, findInputElement,
   previewMaskedValue, syncUnmaskedOnSubmit,
 } from '../core';
 import {
@@ -56,27 +56,25 @@ export default function withHookFormMask(
   const maskCache = refCache.get(ref);
   const cacheKey = makeMaskCacheKey(register.name, mask);
 
-  noteMaskRender(register.name, mask, options);
-
   if (!maskCache?.has(cacheKey)) {
     let stopSubmitSync: (() => void) | undefined;
 
     const maskedRef = ((input: HTMLElement | null) => {
       stopSubmitSync?.();
-      if (!input) detachMask(maskedRef.currentElement ?? null, register.name, mask, options);
+      if (!input) detachMask(maskedRef.currentElement ?? null);
       maskedRef.currentElement = input;
       if (!input) {
         ref(input);
         return;
       }
 
-      noteMaskAttach(register.name, mask, options);
       if (claimMask(input, mask, options)) {
         ref(input);
       } else {
+        const field = findInputElement(input) as HTMLInputElement | null;
+        if (field) discardDetachedMask(field);
         removeMask(input);
         // RHF reads an input's own `defaultValue` off the element: show it masked.
-        const field = findInputElement(input) as HTMLInputElement | null;
         if (field?.value) field.value = previewMaskedValue(field, mask, options);
         // RHF before the mask: it writes the field's value onto the element, and
         // masking first leaves Inputmask's buffer out of sync with it (#193).

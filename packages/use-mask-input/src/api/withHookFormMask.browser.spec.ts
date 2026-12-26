@@ -1,5 +1,5 @@
 /* eslint-disable import-x/no-extraneous-dependencies */
-import { createElement, useState } from 'react';
+import { createElement, startTransition, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { useForm } from 'react-hook-form';
@@ -199,6 +199,22 @@ describe('withHookFormMask handing one element to something else', () => {
     expect(input.inputmask).toBeUndefined();
   });
 
+  it('shows the full value in a plain field even if the helper still ran', async () => {
+    const input = mountToggle((on) => {
+      form = useForm({ defaultValues: { a: '12345678901', b: 'hello' } }) as never;
+      const { register } = form as unknown as UseFormReturn<{ a: string; b: string }>;
+      const masked = withHookFormMask(register('a'), 'cpf');
+      return createElement('input', on ? register('b') : masked);
+    });
+    await nextFrame();
+    toggle();
+    expect(input.value).toBe('hello');
+
+    await focus(input);
+    await userEvent.keyboard('{End}!');
+    expect((form as unknown as UseFormReturn<{ b: string }>).getValues('b')).toBe('hello!');
+  });
+
   it('keeps the mask another API applies to the same input', async () => {
     const input = mountToggle((on) => {
       form = useForm();
@@ -249,3 +265,36 @@ describe('withHookFormMask values react-hook-form sees', () => {
   });
 });
 
+describe('withHookFormMask in a time-sliced render', () => {
+  it.each([['integer', '1234'], ['decimal', '12.34']])('keeps typing order on %s', async (mask, typed) => {
+    function Slow() {
+      const start = performance.now();
+      while (performance.now() - start < 6);
+      return null;
+    }
+    function Concurrent() {
+      const [tick, setTick] = useState(0);
+      form = useForm({ defaultValues: { a: '' } });
+      const field = withHookFormMask(form.register('a'), mask);
+      const onChange: typeof field.onChange = (event) => {
+        startTransition(() => setTick((n) => n + 1));
+        return field.onChange(event);
+      };
+      return createElement(
+        'div',
+        null,
+        createElement('input', { ...field, onChange }),
+        ...[1, 2, 3].map((key) => createElement(Slow, { key: `${key}-${tick}` })),
+      );
+    }
+    const input = mountElement(createElement(Concurrent));
+    await focus(input);
+    await [...typed].reduce(async (previous, key) => {
+      await previous;
+      await userEvent.keyboard(key);
+      await new Promise((resolve) => { setTimeout(resolve, 60); });
+    }, Promise.resolve());
+
+    expect(input.value).toBe(typed);
+  });
+});

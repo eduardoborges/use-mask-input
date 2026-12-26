@@ -2,7 +2,7 @@
 import inputmask from '../core/inputmask';
 
 import { getMaskOptions } from '../core/maskConfig';
-import { claimMask, rememberMask, stripMaxLength } from '../core/maskEngine';
+import { claimMask, discardDetachedMask, rememberMask, stripMaxLength } from '../core/maskEngine';
 import { setValueApi } from '../utils';
 import isServer from '../utils/isServer';
 import interopDefaultSync from '../utils/moduleInterop';
@@ -28,6 +28,7 @@ export default function withMask(mask: Mask, options?: Options): UseMaskInputRet
     // An inline `ref={withMask('cpf')}` re-attaches on every render.
     if (claimMask(input, mask, options)) return;
 
+    discardDetachedMask(input);
     const maskInput = interopDefaultSync(inputmask)(getMaskOptions(mask, options));
     stripMaxLength(input, mask, options);
     maskInput.mask(input as HTMLElement);

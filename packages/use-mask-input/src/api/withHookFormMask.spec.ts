@@ -217,11 +217,12 @@ describe('withHookFormMask', () => {
       expect(maskFn).toHaveBeenCalledTimes(2);
     });
 
-    it('removes the mask right away when nothing rendered the field again', () => {
+    it('removes the mask when the element does not come back', async () => {
       const { input, remove, render } = setup();
       const ref = render();
       ref(input);
       ref(null);
+      await Promise.resolve();
 
       expect(remove).toHaveBeenCalledTimes(1);
     });

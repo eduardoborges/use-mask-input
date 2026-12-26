@@ -6,7 +6,6 @@ import { isHTMLElement } from './elementResolver';
 import {
   makeMaskCacheKey, moduleInterop, removeMask, sameOptions,
 } from '../utils';
-import isServer from '../utils/isServer';
 
 import type { Mask, Options } from '../types';
 
@@ -147,6 +146,33 @@ function resolveMaskTarget(element: HTMLElement): HTMLElement {
   return element.querySelector('input') ?? element;
 }
 
+interface DetachedMask {
+  instance: unknown;
+  /** Inputmask's `value` accessor, off the element until someone claims the mask. */
+  accessor?: PropertyDescriptor;
+  /** What the element showed, and what reading `value` returned, when the ref came off. */
+  display: string;
+  value: string;
+  selection: [number | null, number | null];
+}
+
+/** Inputs whose ref came off, with a mask that may or may not be wanted again. */
+const detachedMasks = new WeakMap<HTMLElement, DetachedMask>();
+
+/** Removes a mask left by `detachMask`, keeping whatever was written since. */
+export function discardDetachedMask(target: HTMLElement): void {
+  const detached = detachedMasks.get(target);
+  if (!detached) return;
+
+  detachedMasks.delete(target);
+  if (getInstance(target) !== detached.instance) return;
+
+  const input = target as HTMLInputElement;
+  const current = input.value;
+  removeMask(input);
+  if (current !== detached.display) input.value = current;
+}
+
 /**
  * Applies a mask to an input element.
  * If it's not a direct input, searches inside.
@@ -165,72 +191,45 @@ export function applyMaskToElement(
   const maskInstance = createMaskInstance(mask, options);
   const target = resolveMaskTarget(element);
 
+  discardDetachedMask(target);
   stripMaxLength(target, mask, options);
   maskInstance.mask(target);
   rememberMask(target, mask, options);
 }
 
-interface RenderedMask { key: string; options?: Options }
-
-/** Masks the `with*` form helpers were called for during the current task. */
-const renderedMasks = new Set<RenderedMask>();
-
-/** Inputs whose ref came off with the mask left on, and that mask's instance. */
-const pendingRemovals = new WeakMap<HTMLElement, unknown>();
-
-/**
- * Notes that a form helper just rendered a field with this mask. React renders
- * and commits in one task, so `detachMask` can tell a re-render from a detach.
- */
-export function noteMaskRender(name: string, mask: Mask, options?: Options): void {
-  if (isServer) return;
-
-  const rendered = { key: makeMaskCacheKey(name, mask), options };
-  renderedMasks.add(rendered);
-  queueMicrotask(() => renderedMasks.delete(rendered));
-}
-
-const findRendered = (name: string, mask: Mask, options?: Options): RenderedMask[] => {
-  const key = makeMaskCacheKey(name, mask);
-  return [...renderedMasks].filter(
-    (rendered) => rendered.key === key && sameOptions(rendered.options, options),
-  );
-};
-
-/** The rendered field got its element, so a later detach in this task is a real one. */
-export function noteMaskAttach(name: string, mask: Mask, options?: Options): void {
-  findRendered(name, mask, options).forEach((rendered) => renderedMasks.delete(rendered));
-}
+const nativeValueOf = (input: HTMLElement): PropertyDescriptor | undefined => (
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(input), 'value')
+);
 
 /**
  * Ref detach for the form helpers, whose ref changes on every render.
  *
- * If the same field was just rendered with the same mask, its new ref is about to
- * get this element back, and the mask stays: rebuilding it mid-typing loses the
- * caret and state the value alone does not carry, like a trailing decimal point.
- * Anything else removes it right here, because React or the form library may
- * write another field's value to the element before the next ref runs.
+ * A re-render detaches the old ref and attaches the new one in the same commit.
+ * Rebuilding the mask there loses the caret and state the value alone does not
+ * carry, like a trailing decimal point, so the mask is kept for `claimMask`.
+ *
+ * But the ref cannot tell a re-render from React giving the element to another
+ * field, whose value is written before the next ref runs. So the mask stops
+ * intercepting `value` right away, and goes for good if nobody claims it.
  */
-export function detachMask(
-  element: HTMLElement | null,
-  name: string,
-  mask: Mask,
-  options?: Options,
-): void {
+export function detachMask(element: HTMLElement | null): void {
   if (!element) return;
 
-  if (findRendered(name, mask, options).length === 0) {
-    removeMask(element);
-    return;
-  }
-
-  const target = resolveMaskTarget(element);
+  const target = resolveMaskTarget(element) as HTMLInputElement;
   const instance = getInstance(target);
-  pendingRemovals.set(target, instance);
+  if (!instance || detachedMasks.has(target)) return;
+
+  const { value, selectionStart, selectionEnd } = target;
+  const accessor = Object.getOwnPropertyDescriptor(target, 'value');
+  const native = nativeValueOf(target);
+  if (accessor && native) Object.defineProperty(target, 'value', native);
+
+  const detached: DetachedMask = {
+    instance, accessor, display: target.value, value, selection: [selectionStart, selectionEnd],
+  };
+  detachedMasks.set(target, detached);
   queueMicrotask(() => {
-    // Someone else may have re-masked it, or claimed it, in the meantime.
-    if (!pendingRemovals.delete(target) || getInstance(target) !== instance) return;
-    removeMask(target);
+    if (detachedMasks.get(target) === detached) discardDetachedMask(target);
   });
 }
 
@@ -239,10 +238,27 @@ export function detachMask(
  * its previous ref came off; if not, the caller has to apply it.
  */
 export function claimMask(element: HTMLElement, mask: Mask, options?: Options): boolean {
-  const target = resolveMaskTarget(element);
+  const target = resolveMaskTarget(element) as HTMLInputElement;
   if (!isMaskApplied(target, mask, options)) return false;
 
-  pendingRemovals.delete(target);
+  stripMaxLength(target, mask, options);
+
+  const detached = detachedMasks.get(target);
+  if (!detached) return true;
+
+  detachedMasks.delete(target);
+  const current = target.value;
+  // With `autoUnmask`, React sees the display instead of the raw value it holds
+  // and writes the latter. That is not a new value: put the display back.
+  const isEcho = current !== detached.display && current === detached.value;
+  if (isEcho) target.value = detached.display;
+  if (detached.accessor) Object.defineProperty(target, 'value', detached.accessor);
+
+  if (isEcho && target === target.ownerDocument.activeElement) {
+    target.setSelectionRange(...detached.selection);
+  } else if (!isEcho && current !== detached.display) {
+    target.value = current;
+  }
   return true;
 }
 
