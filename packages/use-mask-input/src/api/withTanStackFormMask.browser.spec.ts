@@ -131,6 +131,38 @@ describe('withTanStackFormMask when inputs change fields', () => {
   });
 });
 
+describe('withTanStackFormMask with autoUnmask and a controlled value', () => {
+  it.each([['document', false], ['shadow root', true]])('keeps the caret in a %s', async (_, inShadow) => {
+    let state = '';
+    function Controlled() {
+      const [value, setValue] = useState('');
+      state = value;
+      return createElement('input', withTanStackFormMask(
+        { value, onChange: (event) => setValue(event.target.value) },
+        'cpf',
+        { autoUnmask: true },
+      ) as InputHTMLAttributes<HTMLInputElement>);
+    }
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const container = inShadow ? host.attachShadow({ mode: 'open' }) : host;
+    const root = createRoot(container);
+    flushSync(() => root.render(createElement(Controlled)));
+    active = { root, host };
+
+    const input = container.querySelector('input') as HTMLInputElement;
+    await userEvent.click(input);
+    await nextFrame();
+    await userEvent.keyboard('12345678901');
+    expect(state).toBe('12345678901');
+
+    input.setSelectionRange(2, 2);
+    await userEvent.keyboard('{Delete}9');
+    expect(state).toBe('12945678901');
+    expect(input.selectionStart).toBe(4);
+  });
+});
+
 describe('withTanStackFormMask with a real TanStack form', () => {
   it('submits the raw value with removeMaskOnSubmit', async () => {
     let submitted: unknown;

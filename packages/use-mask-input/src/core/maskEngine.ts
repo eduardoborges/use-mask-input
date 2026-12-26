@@ -153,7 +153,7 @@ interface DetachedMask {
   /** What the element showed, and what reading `value` returned, when the ref came off. */
   display: string;
   value: string;
-  selection: [number | null, number | null];
+  selection: Parameters<HTMLInputElement['setSelectionRange']>;
 }
 
 /** Inputs whose ref came off, with a mask that may or may not be wanted again. */
@@ -219,13 +219,19 @@ export function detachMask(element: HTMLElement | null): void {
   const instance = getInstance(target);
   if (!instance || detachedMasks.has(target)) return;
 
-  const { value, selectionStart, selectionEnd } = target;
+  const {
+    value, selectionStart, selectionEnd, selectionDirection,
+  } = target;
   const accessor = Object.getOwnPropertyDescriptor(target, 'value');
   const native = nativeValueOf(target);
   if (accessor && native) Object.defineProperty(target, 'value', native);
 
   const detached: DetachedMask = {
-    instance, accessor, display: target.value, value, selection: [selectionStart, selectionEnd],
+    instance,
+    accessor,
+    display: target.value,
+    value,
+    selection: [selectionStart, selectionEnd, selectionDirection ?? undefined],
   };
   detachedMasks.set(target, detached);
   queueMicrotask(() => {
@@ -254,11 +260,18 @@ export function claimMask(element: HTMLElement, mask: Mask, options?: Options): 
   if (isEcho) target.value = detached.display;
   if (detached.accessor) Object.defineProperty(target, 'value', detached.accessor);
 
-  if (isEcho && target === target.ownerDocument.activeElement) {
-    target.setSelectionRange(...detached.selection);
-  } else if (!isEcho && current !== detached.display) {
-    target.value = current;
+  if (isEcho) {
+    const { activeElement } = target.getRootNode() as Document | ShadowRoot;
+    if (target === activeElement) target.setSelectionRange(...detached.selection);
+    return true;
   }
+
+  // A native form reset, which RHF's `reset()` does, changes what the input shows
+  // behind Inputmask's back, and the mask catches up only a timeout later.
+  // (With `autoUnmask`, also an alias default, value and display differ anyway.)
+  const { autoUnmask } = (detached.instance as { opts?: Options }).opts ?? {};
+  const wasBypassed = !autoUnmask && !detached.display.includes(detached.value);
+  if (current !== detached.display || wasBypassed) target.value = current;
   return true;
 }
 

@@ -139,6 +139,43 @@ describe('withHookFormMask staying in sync with the form', () => {
     expect(form.getValues('a')).toBe('555.___.___-__');
   });
 
+  it.each(['integer', 'cpf'] as Mask[])('forgets the value after a submit handler resets the focused %s field', async (mask) => {
+    const submits: unknown[] = [];
+    function Submit() {
+      form = useForm();
+      return createElement(
+        'form',
+        { onSubmit: form.handleSubmit((data) => { submits.push(data.a); form.reset(); }) },
+        createElement('input', withHookFormMask(form.register('a'), mask)),
+      );
+    }
+    const input = mountElement(createElement(Submit));
+    await focus(input);
+    await userEvent.keyboard('12345{Enter}');
+    await nextFrame();
+    expect(input.value).toBe('');
+    expect(form.getValues('a')).toBe('');
+
+    await userEvent.keyboard('{Enter}');
+    await nextFrame();
+    expect(submits).toHaveLength(2);
+    expect(submits[1]).toBe('');
+  });
+
+  it('keeps every digit on an alias that unmasks by default', async () => {
+    function Watched() {
+      form = useForm({ defaultValues: { a: '' } });
+      form.watch();
+      return createElement('input', withHookFormMask(form.register('a'), 'brl-currency'));
+    }
+    const input = mountElement(createElement(Watched));
+    await focus(input);
+    await userEvent.keyboard('1234,56');
+
+    expect(input.value).toBe('1234,56');
+    expect(form.getValues('a')).toBe('1234,56');
+  });
+
   it('applies a mask that changes between renders', async () => {
     const input = mount({ mask: '999-999' });
     await focus(input);
