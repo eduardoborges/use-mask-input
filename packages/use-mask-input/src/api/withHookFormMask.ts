@@ -1,7 +1,5 @@
-import { applyMaskToElement } from '../core';
-import {
-  makeMaskCacheKey, removeMask, setPrevRef, setValueApi,
-} from '../utils';
+import { attachMask, detachMask } from '../core';
+import { makeMaskCacheKey, setPrevRef, setValueApi } from '../utils';
 
 import type { RefCallback } from 'react';
 import type { FieldValues } from 'react-hook-form';
@@ -55,10 +53,12 @@ export default function withHookFormMask(
 
   if (!maskCache?.has(cacheKey)) {
     const maskedRef = ((input: HTMLElement | null) => {
-      if (!input) removeMask(maskedRef.currentElement ?? null);
+      if (!input) detachMask(maskedRef.currentElement ?? null);
       maskedRef.currentElement = input;
-      if (input) applyMaskToElement(input, mask, options);
-      return ref(input);
+      // RHF first: it writes the field's value onto the element, and masking
+      // before that leaves Inputmask's buffer out of sync with it (#193).
+      ref(input);
+      if (input) attachMask(input, mask, options);
     }) as MaskedRefCallback;
 
     maskCache?.set(cacheKey, maskedRef);

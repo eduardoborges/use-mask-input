@@ -3,7 +3,9 @@ import inputmask from './inputmask';
 
 import { getMaskOptions } from './maskConfig';
 import { isHTMLElement } from './elementResolver';
-import { moduleInterop } from '../utils';
+import {
+  makeMaskCacheKey, moduleInterop, removeMask, sameOptions,
+} from '../utils';
 
 import type { Mask, Options } from '../types';
 
@@ -105,6 +107,45 @@ export function stripMaxLength(element: unknown, mask: Mask, options?: Options):
   element.removeAttribute('maxlength');
 }
 
+interface AppliedMask {
+  instance: unknown;
+  key: string;
+  options?: Options;
+}
+
+/**
+ * What was last applied to each element. The `with*` helpers hand React a new
+ * ref on every render, so they re-attach constantly; re-masking there would
+ * rebuild Inputmask's buffer and move the caret mid-typing.
+ *
+ * `instance` guards against a mask removed or replaced by someone else since.
+ */
+const appliedMasks = new WeakMap<object, AppliedMask>();
+
+const getInstance = (element: object): unknown => (element as { inputmask?: unknown }).inputmask;
+
+/** Records that `mask` and `options` are what `element` is currently masked with. */
+export function rememberMask(element: object, mask: Mask, options?: Options): void {
+  appliedMasks.set(element, {
+    instance: getInstance(element), key: makeMaskCacheKey('', mask), options,
+  });
+}
+
+/** Whether `element` still carries exactly this mask, so applying it again is a no-op. */
+export function isMaskApplied(element: object, mask: Mask, options?: Options): boolean {
+  const applied = appliedMasks.get(element);
+
+  return applied?.instance !== undefined
+    && applied.instance === getInstance(element)
+    && applied.key === makeMaskCacheKey('', mask)
+    && sameOptions(applied.options, options);
+}
+
+function resolveMaskTarget(element: HTMLElement): HTMLElement {
+  if (element.nodeName === 'INPUT') return element;
+  return element.querySelector('input') ?? element;
+}
+
 /**
  * Applies a mask to an input element.
  * If it's not a direct input, searches inside.
@@ -121,12 +162,37 @@ export function applyMaskToElement(
   if (!element) return;
 
   const maskInstance = createMaskInstance(mask, options);
-  const inputElement = element.nodeName === 'INPUT'
-    ? element
-    : (element.querySelector('input') as HTMLElement);
-
-  const target = inputElement ?? element;
+  const target = resolveMaskTarget(element);
 
   stripMaxLength(target, mask, options);
   maskInstance.mask(target);
+  rememberMask(target, mask, options);
+}
+
+/** Elements whose ref came off and whose mask goes with it unless they re-attach. */
+const pendingRemovals = new Set<HTMLElement>();
+
+/**
+ * Ref attach for callbacks whose identity changes between renders. Pairs with
+ * `detachMask`; leaves an unchanged mask alone.
+ */
+export function attachMask(element: HTMLElement, mask: Mask, options?: Options): void {
+  pendingRemovals.delete(element);
+  if (isMaskApplied(resolveMaskTarget(element), mask, options)) return;
+
+  applyMaskToElement(element, mask, options);
+}
+
+/**
+ * Ref detach for callbacks whose identity changes between renders. React calls
+ * the old ref with `null` and the new one with the element in the same commit,
+ * so removal waits a microtask: only an element nobody re-attached loses its mask.
+ */
+export function detachMask(element: HTMLElement | null): void {
+  if (!element) return;
+
+  pendingRemovals.add(element);
+  queueMicrotask(() => {
+    if (pendingRemovals.delete(element)) removeMask(element);
+  });
 }

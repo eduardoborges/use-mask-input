@@ -82,7 +82,7 @@ describe('withHookFormMask', () => {
     expect(result.unmaskedValue()).toBe('2026-04-01');
   });
 
-  it('calls original ref after applying mask', () => {
+  it('calls the original ref', () => {
     const input = document.createElement('input');
     const originalRef = vi.fn();
     const register = createRegister({ ref: originalRef });
@@ -176,5 +176,63 @@ describe('withHookFormMask', () => {
     const result2 = withHookFormMask(register2, '999-999');
 
     expect(result1.ref).not.toBe(result2.ref);
+  });
+
+  describe('re-attaching with a new ref, as register() causes on every render', () => {
+    function setup() {
+      const remove = vi.fn();
+      const maskFn = vi.fn((element: any) => {
+        Object.assign(element, {
+          inputmask: { remove: () => { remove(); Object.assign(element, { inputmask: undefined }); } },
+        });
+      });
+      vi.mocked(inputmask).mockReturnValue({ mask: maskFn } as any);
+      const render = (mask = '999-999') => withHookFormMask(createRegister({ ref: vi.fn() }), mask).ref;
+      return { input: document.createElement('input'), maskFn, remove, render };
+    }
+
+    it('keeps the mask when the element comes straight back', async () => {
+      const {
+        input, maskFn, remove, render,
+      } = setup();
+      const first = render();
+      first(input);
+      first(null);
+      render()(input);
+      await Promise.resolve();
+
+      expect(maskFn).toHaveBeenCalledTimes(1);
+      expect(remove).not.toHaveBeenCalled();
+    });
+
+    it('re-applies when the mask changed', () => {
+      const { input, maskFn, render } = setup();
+      const first = render();
+      first(input);
+      first(null);
+      render('99-99')(input);
+
+      expect(maskFn).toHaveBeenCalledTimes(2);
+    });
+
+    it('removes the mask when the element does not come back', async () => {
+      const { input, remove, render } = setup();
+      const ref = render();
+      ref(input);
+      ref(null);
+      await Promise.resolve();
+
+      expect(remove).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it('lets react-hook-form write the value before masking (#193)', () => {
+    const calls: string[] = [];
+    vi.mocked(inputmask).mockReturnValue({ mask: () => calls.push('mask') } as any);
+    const register = createRegister({ ref: () => { calls.push('register'); } });
+
+    withHookFormMask(register, '999-999').ref(document.createElement('input'));
+
+    expect(calls).toEqual(['register', 'mask']);
   });
 });
