@@ -107,18 +107,8 @@ describe('withMask', () => {
     expect(maskFn).toHaveBeenCalledWith(input);
   });
 
-  it('returns the same callback reference for the same mask (stable identity)', () => {
-    const first = withMask('999-999');
-    const second = withMask('999-999');
-
-    expect(first).toBe(second);
-  });
-
-  it('returns the same callback reference for the same array mask', () => {
-    const first = withMask(['999-999', '9999-9999']);
-    const second = withMask(['999-999', '9999-9999']);
-
-    expect(first).toBe(second);
+  it.each([['999-999'], [['999-999', '9999-9999']]])('returns a callback per call for the same mask %j', (mask) => {
+    expect(withMask(mask)).not.toBe(withMask(mask));
   });
 
   it('returns different callbacks for different masks', () => {
