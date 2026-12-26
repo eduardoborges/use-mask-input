@@ -13,9 +13,9 @@ import type { Root } from 'react-dom/client';
 import type { Mask } from '../types';
 
 /**
- * Backspace on masks with alternations, one key at a time. inputmask
- * 5.0.10-beta.59 to beta.61 kept a half-replayed buffer here and dropped digits
- * nobody deleted ('12.34' became '3'). Guards the pinned engine version.
+ * Editing masks with alternations. Guards the pinned, patched engine (see
+ * `patches/`): unpatched, inputmask 5.0.10-beta.59 to beta.61 drops digits nobody
+ * deleted ('12.34' became '3'), and beta.63 up to stable breaks the rest here.
  */
 
 let active: { root: Root; host: HTMLDivElement } | null = null;
@@ -62,5 +62,33 @@ describe('backspace removes one character at a time', () => {
     seen.push(input.value);
 
     expect(seen).toEqual(expected);
+  });
+});
+
+const EDITS: [string, Mask, string[], string][] = [
+  ['retyping a decimal after select-all + delete', 'decimal', ['7.25', '{Control>}a{/Control}{Delete}', '12.5'], '12.5'],
+  ['editing the middle of a url', 'url', ['example.com', '{ArrowLeft}{ArrowLeft}{Backspace}', 'a'], 'http://example.aom'],
+  ['deleting the first digit of an array mask', ['99-99', '999-999'], ['123456', '{Home}{Delete}'], '234-56_'],
+];
+
+describe('mid-value edits', () => {
+  it.each(EDITS)('%s', async (_, mask, keys, expected) => {
+    const input = mount(mask);
+    await userEvent.click(input);
+    await nextFrame();
+    await userEvent.keyboard(keys.join(''));
+
+    expect(input.value).toBe(expected);
+  });
+
+  it('empties a cleared array mask on blur', async () => {
+    const input = mount(['(99) 9999-9999', '(99) 99999-9999']);
+    await userEvent.click(input);
+    await nextFrame();
+    await userEvent.keyboard('11987654321{Control>}a{/Control}{Delete}');
+    input.blur();
+    await nextFrame();
+
+    expect(input.value).toBe('');
   });
 });

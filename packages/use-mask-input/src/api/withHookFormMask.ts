@@ -1,4 +1,7 @@
-import { applyMaskToElement } from '../core';
+import {
+  applyMaskToElement, claimMask, detachMask, discardDetachedMask, findInputElement,
+  previewMaskedValue, syncUnmaskedOnSubmit,
+} from '../core';
 import {
   makeMaskCacheKey, removeMask, setPrevRef, setValueApi,
 } from '../utils';
@@ -54,11 +57,34 @@ export default function withHookFormMask(
   const cacheKey = makeMaskCacheKey(register.name, mask);
 
   if (!maskCache?.has(cacheKey)) {
+    let stopSubmitSync: (() => void) | undefined;
+
     const maskedRef = ((input: HTMLElement | null) => {
-      if (!input) removeMask(maskedRef.currentElement ?? null);
+      stopSubmitSync?.();
+      if (!input) detachMask(maskedRef.currentElement ?? null);
       maskedRef.currentElement = input;
-      if (input) applyMaskToElement(input, mask, options);
-      return ref(input);
+      if (!input) {
+        ref(input);
+        return;
+      }
+
+      if (claimMask(input, mask, options)) {
+        ref(input);
+      } else {
+        const field = findInputElement(input) as HTMLInputElement | null;
+        if (field) discardDetachedMask(field);
+        removeMask(input);
+        // RHF reads an input's own `defaultValue` off the element: show it masked.
+        if (field?.value) field.value = previewMaskedValue(field, mask, options);
+        // RHF before the mask: it writes the field's value onto the element, and
+        // masking first leaves Inputmask's buffer out of sync with it (#193).
+        ref(input);
+        applyMaskToElement(input, mask, options);
+      }
+
+      stopSubmitSync = syncUnmaskedOnSubmit(input, options, (target) => {
+        register.onChange({ target, type: 'change' });
+      });
     }) as MaskedRefCallback;
 
     maskCache?.set(cacheKey, maskedRef);
