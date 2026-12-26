@@ -1,3 +1,19 @@
+## 3.14.6
+
+### Patch Changes
+
+- 85bbed4: Fix Backspace deleting more than one character. On `decimal` and `numeric`, `12.34` became `3` instead of `12.3`, and masks given as an array, like `['99-99', '999-999']`, lost a digit when falling back to the shorter pattern. The bug was in the bundled inputmask, which is now patched.
+  
+  Fix `useHookFormMask(register)` failing to type-check unless the project used the exact react-hook-form version this package was built with. Types now come from your installed react-hook-form, declared as an optional peer dependency. Projects without react-hook-form need `skipLibCheck: true`, as before 3.10.3.
+- 885a322: Fix a value typed back after code cleared the field, for example with `setValue('a', '')`, showing in the input but never reaching the form or state. This affected every React helper.
+  
+  `useHookFormMask` now follows options that change after the first render, like `placeholder`, and runs the latest version of callbacks like `oncomplete`. Before, it kept the options of the first render.
+  
+  `useHookFormMask` now submits the unmasked value with `removeMaskOnSubmit`.
+- 9bd7d6c: Fix `withHookFormMask` and `withTanStackFormMask` scrambling input when the component re-renders while typing, for example with `watch()` or a controlled value: `1234` came out as `4321` on numeric masks, and array masks lost digits. The mask is now kept across re-renders as long as the mask and its options are the same. An inline function in the options still counts as a change, so keep those stable.
+  
+  Clearing a field that has a default value now reaches the form on the first try with `withHookFormMask`, as it already did with `useHookFormMask`.
+
 ## 3.14.5
 
 ### Patch Changes
